@@ -1,12 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { useCheckedWidth } from './hooks'
-import useInterval from '@restart/hooks/useInterval'
 import logger from './logger'
-import { Charts, ChartContainer, ChartRow, YAxis, LineChart } from 'react-timeseries-charts'
-import { TimeSeries, TimeRange } from 'pondjs'
 import PropTypes from 'prop-types'
 import MQTT from 'mqtt'
-import Ring from 'ringjs'
+import UPlot from 'uplot'
+import 'uplot/dist/uPlot.min.css'
 
 SensorData.propTypes = {
   name: PropTypes.string.isRequired,
@@ -15,41 +13,99 @@ SensorData.propTypes = {
 
 const GRAPH_AREA_PX = 125
 const RING_SIZE = 300
+const WINDOW_MS = 5000
+const CHANNEL_COLORS = [
+  'rgba(255, 0, 0, 0.75)',
+  'rgba(187, 255, 187, 0.75)',
+  'rgba(0, 187, 255, 0.75)',
+  'rgba(187, 187, 187, 0.75)'
+]
+const AXIS_COLOR = '#bbbbbb'
+const GRID_COLOR = 'rgba(255, 255, 255, 0.1)'
+
+// center y axis on the average of every channel
+function yRange (u) {
+  const [times, ...channels] = u.data
+  let average = 1
+  if (times.length >= 2) {
+    let sum = 0
+    let count = 0
+    for (const channel of channels) {
+      for (const value of channel) {
+        if (Number.isFinite(value)) {
+          sum += value
+          count++
+        }
+      }
+    }
+    if (count > 0) average = sum / count
+  }
+  return [average - GRAPH_AREA_PX, average + GRAPH_AREA_PX]
+}
+
+// sliding window so the trace scrolls every frame, including between readings
+function xRange () {
+  const now = Date.now()
+  return [now - WINDOW_MS, now]
+}
+
+// gridline each whole second
+function secondSplits (u, axisIdx, min, max) {
+  const splits = []
+  for (let t = Math.ceil(min / 1000) * 1000; t <= max; t += 1000) splits.push(t)
+  return splits
+}
+
+function chartOptions (width) {
+  const grid = { stroke: GRID_COLOR }
+  const xAxis = {
+    splits: secondSplits,
+    values: (u, splits) => splits.map(() => ''),
+    grid,
+    ticks: { show: false },
+    size: 0
+  }
+  const yAxis = { stroke: AXIS_COLOR, grid, ticks: { stroke: GRID_COLOR }, size: 40 }
+  return {
+    width,
+    height: width / 3,
+    ms: 1, // timestamps are epoch millis
+    pxAlign: false, // otherwise lines snap to whole pixels and shimmer as they scroll
+    legend: { show: false },
+    cursor: { show: false },
+    scales: {
+      x: { time: true, range: xRange },
+      y: { range: yRange }
+    },
+    axes: [xAxis, yAxis],
+    series: [
+      {},
+      ...CHANNEL_COLORS.map((stroke, i) => ({
+        label: `s${i + 1}`,
+        stroke,
+        width: 1,
+        points: { show: false }
+      }))
+    ]
+  }
+}
 
 function SensorData (props) {
   const address = props.address
   const name = props.name
 
-  const [latestNow, setLatestNow] = useState((new Date()).valueOf())
   const [ref, checkedWidth] = useCheckedWidth()
   const [position, setPosition] = useState('')
+  const chartElRef = useRef(null)
+  const plotRef = useRef(null)
+  // read when the chart is created; later changes go through setSize
+  const checkedWidthRef = useRef(checkedWidth)
+  checkedWidthRef.current = checkedWidth
+  // readings that have arrived over mqtt but are not yet drawn
+  const pendingRef = useRef([])
 
-  // use ref rather than state. useInterval is going to update the display
-  // so there is not a good reason to force another potential update whenever
-  // the buffer changes
-  const ringRef = useRef(new Ring(RING_SIZE))
-  const lastTimeRef = useRef(-Infinity)
-  const bufferRef = useRef([])
-  const currentBuf = bufferRef.current
-
-  useInterval(() => {
-    const pending = currentBuf.splice(0, currentBuf.length)
-    const ring = ringRef.current
-    for (const point of pending) {
-      if (!Number.isFinite(point[0])) continue // malformed timestamp
-      if (point[0] < lastTimeRef.current) {
-        // timestamps out of order, a rare thing sent by the server from time to time
-        logger.log(`sensor ${name}: non-chronological reading (${point[0]} < ${lastTimeRef.current}), skipping`)
-        continue
-      }
-      ring.push(point)
-      lastTimeRef.current = point[0]
-    }
-    setLatestNow((new Date()).valueOf())
-  }, 100)
-
-  // Initializer. Should only run at mount, but contains a message handler
-  // that pushes all of the state updates into the buffer
+  // effectively an initializer because address and name do not change. message handler
+  // pushes all of the state updates onto the pendingRef buffer
   useEffect(() => {
     const mqtt = MQTT.connect(address)
     mqtt.subscribeAsync('asOne/sensor/reading')
@@ -61,68 +117,75 @@ function SensorData (props) {
 
     mqtt.on('message', (_, message) => {
       if (message == null) return
-      const msgString = message.toString()
-      const reading = msgString.split(',')
+      // name,s1,s2,s3,s4,epochMillis,position
+      const reading = message.toString().split(',')
       if (reading[0] !== name) return
-      const point = [parseInt(reading[5]), reading[1], reading[2], reading[3], reading[4]]
-      currentBuf.push(point)
+      pendingRef.current.push([
+        parseInt(reading[5]),
+        parseInt(reading[1]),
+        parseInt(reading[2]),
+        parseInt(reading[3]),
+        parseInt(reading[4])
+      ])
       setPosition(reading[6])
     })
 
     return () => mqtt.end(true)
-  }, [address, currentBuf, name, setPosition])
+  }, [address, name])
 
-  const style = {
-    s1: {
-      stroke: '#ff0000',
-      opacity: 0.75
-    },
-    s2: {
-      stroke: '#bbffbb',
-      opacity: 0.75
-    },
-    s3: {
-      stroke: '#00bbff',
-      opacity: 0.75
-    },
-    s4: {
-      stroke: '#bbbbbb',
-      opacity: 0.75
+  // the initializer which owns the chart. add readings to ring and redraw once per
+  // frame, per the call to window.requestAnimationFrame. does not use react rendering
+  useEffect(() => {
+    // columnar, the shape uPlot draws from: [times, s1, s2, s3, s4]
+    const columns = [[], [], [], [], []]
+    let lastTime = -Infinity
+
+    const plot = new UPlot(chartOptions(checkedWidthRef.current), columns, chartElRef.current)
+    plotRef.current = plot
+
+    function drainPending () {
+      const pending = pendingRef.current.splice(0)
+      for (const point of pending) {
+        if (!Number.isFinite(point[0])) continue // malformed timestamp
+        if (point[0] < lastTime) {
+          // timestamps out of order, a rare thing sent by the server from time to time
+          logger.log(`sensor ${name}: non-chronological reading (${point[0]} < ${lastTime}), skipping`)
+          continue
+        }
+        point.forEach((value, i) => columns[i].push(value))
+        lastTime = point[0]
+      }
+      const excess = columns[0].length - RING_SIZE
+      if (excess > 0) {
+        for (const column of columns) column.splice(0, excess)
+      }
     }
-  }
 
-  const dataArray = ringRef.current.toArray()
-  const sum = (dataArray.length < 2)
-    ? 1
-    : dataArray.map(function (value) {
-      return parseInt(value[1]) + parseInt(value[2]) + parseInt(value[3]) + parseInt(value[4])
-    }).reduce(function (accumulator, value) {
-      return accumulator + value
-    })
-  const average = (dataArray.length < 2) ? 1 : (sum / dataArray.length) / 4
+    let frameId
+    function draw () {
+      drainPending()
+      plot.setData(columns) // also rescales, picking up the new x window
+      frameId = window.requestAnimationFrame(draw)
+    }
+    frameId = window.requestAnimationFrame(draw)
 
-  const timeSeries = new TimeSeries({
-    name: 'readings',
-    columns: ['time', 's1', 's2', 's3', 's4'],
-    points: dataArray
-  })
+    return () => {
+      window.cancelAnimationFrame(frameId)
+      plot.destroy()
+      plotRef.current = null
+    }
+  }, [name])
 
-  const lastFewSeconds = new TimeRange(latestNow - 5000, latestNow)
+  useEffect(() => {
+    if (plotRef.current) {
+      plotRef.current.setSize({ width: checkedWidth, height: checkedWidth / 3 })
+    }
+  }, [checkedWidth])
 
   return (
     <div ref={ref}>
-      {(timeSeries == null)
-        ? 'Loading ...'
-        : (
-          <ChartContainer width={checkedWidth} timeRange={lastFewSeconds} title={position + ': ' + props.name}>
-            <ChartRow height={checkedWidth / 3} showGrid>
-              <YAxis id='axis1' min={average - GRAPH_AREA_PX} max={average + GRAPH_AREA_PX} width={28} type='linear' format='.0f' />
-              <Charts>
-                <LineChart axis='axis1' series={timeSeries} columns={['s1', 's2', 's3', 's4']} style={style} />
-              </Charts>
-            </ChartRow>
-          </ChartContainer>
-          )}
+      <div className='text-center'>{position + ': ' + name}</div>
+      <div ref={chartElRef} />
     </div>
   )
 }

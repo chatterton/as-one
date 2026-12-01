@@ -10,7 +10,8 @@ import logger from './logger'
 // sees these instead of the real modules
 const shared = vi.hoisted(() => ({
   messageHandler: null, // the component's mqtt 'message' callback
-  lastSeries: null // the TimeSeries most recently handed to LineChart
+  plot: null, // the most recently created fake uPlot
+  frames: new Map() // pending requestAnimationFrame callbacks by id
 }))
 
 vi.mock('mqtt', () => ({
@@ -25,24 +26,22 @@ vi.mock('mqtt', () => ({
   }
 }))
 
-// Stub chart components: we only care about the data the component builds,
-// not SVG rendering. The real pondjs TimeSeries is still used, so its
-// "non-chronological events" check runs for real.
-vi.mock('react-timeseries-charts', () => {
-  const Pass = ({ children }) => children || null
-  return {
-    ChartContainer: Pass,
-    ChartRow: Pass,
-    Charts: Pass,
-    YAxis: () => null,
-    LineChart: ({ series }) => {
-      shared.lastSeries = series
-      return null
+// Stub the chart: we only care about the data the component hands it, not
+// canvas drawing (which jsdom cannot do anyway)
+vi.mock('uplot', () => ({
+  default: class FakePlot {
+    constructor (opts, data) {
+      this.opts = opts
+      this.data = data
+      this.destroyed = false
+      shared.plot = this
     }
-  }
-})
 
-const TICK_MS = 100 // matches the component's useInterval period
+    setData (data) { this.data = data }
+    setSize () {}
+    destroy () { this.destroyed = true }
+  }
+}))
 
 // Build a message in the backend's CSV format:
 // name,s1,s2,s3,s4,epochMillis,position
@@ -54,17 +53,15 @@ function send (message) {
   act(() => { shared.messageHandler('asOne/sensor/reading', message) })
 }
 
-function tick (times = 1) {
-  act(() => { vi.advanceTimersByTime(TICK_MS * times) })
+// run one animation frame
+function tick () {
+  const callbacks = [...shared.frames.values()]
+  shared.frames.clear()
+  act(() => { callbacks.forEach(cb => cb(window.performance.now())) })
 }
 
 function seriesTimes () {
-  const series = shared.lastSeries
-  const times = []
-  for (let i = 0; i < series.size(); i++) {
-    times.push(series.at(i).timestamp().getTime())
-  }
-  return times
+  return [...shared.plot.data[0]]
 }
 
 describe('SensorData', () => {
@@ -76,9 +73,16 @@ describe('SensorData', () => {
       observe () {}
       disconnect () {}
     })
-    vi.useFakeTimers()
+    let nextFrameId = 1
+    vi.stubGlobal('requestAnimationFrame', cb => {
+      const id = nextFrameId++
+      shared.frames.set(id, cb)
+      return id
+    })
+    vi.stubGlobal('cancelAnimationFrame', id => { shared.frames.delete(id) })
     shared.messageHandler = null
-    shared.lastSeries = null
+    shared.plot = null
+    shared.frames.clear()
     container = document.createElement('div')
     // StrictMode makes React call render-phase code (including setState
     // updater functions) more than once under test, flushing out any
@@ -95,7 +99,6 @@ describe('SensorData', () => {
 
   afterEach(() => {
     act(() => { ReactDOM.unmountComponentAtNode(container) })
-    vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
@@ -149,5 +152,30 @@ describe('SensorData', () => {
     tick()
 
     expect(seriesTimes()).toEqual([1000, 1020])
+  })
+
+  it('centers the y axis on the average of all channels', () => {
+    send(reading('s1', 1000, [100, 200, 300, 400]))
+    send(reading('s1', 1010, [100, 200, 300, 400]))
+    tick()
+
+    const range = shared.plot.opts.scales.y.range(shared.plot)
+    expect(range).toEqual([250 - 125, 250 + 125])
+  })
+
+  it('puts an unlabeled x gridline on every whole second', () => {
+    const xAxis = shared.plot.opts.axes[0]
+    const splits = xAxis.splits(shared.plot, 0, 10250, 15250)
+
+    expect(splits).toEqual([11000, 12000, 13000, 14000, 15000])
+    expect(xAxis.values(shared.plot, splits)).toEqual(['', '', '', '', ''])
+  })
+
+  it('stops drawing and tears down the chart on unmount', () => {
+    const plot = shared.plot
+    act(() => { ReactDOM.unmountComponentAtNode(container) })
+
+    expect(plot.destroyed).toBe(true)
+    expect(shared.frames.size).toBe(0)
   })
 })
