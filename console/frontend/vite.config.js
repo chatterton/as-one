@@ -23,6 +23,14 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
-    globals: true
+    globals: true,
+    // konva's package.json `main` is its Node build, which requires the native
+    // `canvas` package; the app build uses its `browser` build. Point tests at
+    // the browser build too, via react-konva's ES build so the import of
+    // 'konva' goes through vite's resolver rather than Node's require()
+    alias: [
+      { find: /^react-konva$/, replacement: 'react-konva/es/ReactKonva.js' },
+      { find: /^konva$/, replacement: 'konva/lib/index.js' }
+    ]
   }
 })
