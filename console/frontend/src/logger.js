@@ -1,4 +1,3 @@
-/* eslint-disable no-console */
 // TODO: Replace this with a real logger, I suppose
 
 const logger = {
