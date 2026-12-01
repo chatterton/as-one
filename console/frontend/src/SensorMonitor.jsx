@@ -1,11 +1,10 @@
-import React, { useState } from 'react'
+import { useState } from 'react'
 import { useInterval } from './hooks'
 import axios from 'axios'
 import logger from './logger'
 import { SensorData } from './SensorData'
 import Row from 'react-bootstrap/Row'
 import Col from 'react-bootstrap/Col'
-import PropTypes from 'prop-types'
 
 const SENSOR_LIST_URL = '/sensors'
 
@@ -36,10 +35,6 @@ function SensorMonitor (props) {
       )}
     </Row>
   )
-}
-
-SensorMonitor.propTypes = {
-  address: PropTypes.string
 }
 
 export { SensorMonitor }

@@ -1,6 +1,5 @@
-import React, { useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import logger from './logger'
-import PropTypes from 'prop-types'
 import { Layer, Rect, Stage } from 'react-konva'
 import { useCheckedWidth } from './hooks'
 import scoreboardAddressTable from './scoreboard-lookup.json'
@@ -105,10 +104,6 @@ function ScoreboardEmulator (props) {
       </Stage>
     </div>
   )
-}
-
-ScoreboardEmulator.propTypes = {
-  address: PropTypes.string
 }
 
 export { ScoreboardEmulator, GREYISH_BLACK }

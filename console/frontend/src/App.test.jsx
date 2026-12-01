@@ -1,6 +1,6 @@
-import React from 'react'
-import ReactDOM from 'react-dom'
+import { createRoot } from 'react-dom/client'
 import { vi, afterAll } from 'vitest'
+import { act } from 'react'
 import App from './App'
 
 // uPlot (imported via SensorData) looks up the device pixel ratio through
@@ -19,6 +19,11 @@ afterAll(() => vi.unstubAllGlobals())
 
 it('renders without crashing', () => {
   const div = document.createElement('div')
-  ReactDOM.render(<App />, div)
-  ReactDOM.unmountComponentAtNode(div)
+  const root = createRoot(div)
+  act(() => {
+    root.render(<App />)
+  })
+  act(() => {
+    root.unmount()
+  })
 })

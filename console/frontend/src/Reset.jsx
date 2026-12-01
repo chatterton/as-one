@@ -1,4 +1,3 @@
-import React from 'react'
 import Button from 'react-bootstrap/Button'
 import logger from './logger'
 import axios from 'axios'

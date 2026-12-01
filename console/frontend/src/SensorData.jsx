@@ -1,15 +1,9 @@
-import React, { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useCheckedWidth } from './hooks'
 import logger from './logger'
-import PropTypes from 'prop-types'
 import MQTT from 'mqtt'
 import UPlot from 'uplot'
 import 'uplot/dist/uPlot.min.css'
-
-SensorData.propTypes = {
-  name: PropTypes.string.isRequired,
-  address: PropTypes.string.isRequired
-}
 
 const GRAPH_AREA_PX = 125
 const RING_SIZE = 300

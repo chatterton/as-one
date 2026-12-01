@@ -1,6 +1,6 @@
 import React from 'react'
-import ReactDOM from 'react-dom'
-import { act } from 'react-dom/test-utils'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
 import { vi, beforeEach, afterEach, describe, it, expect } from 'vitest'
 import { SensorData } from './SensorData'
 import logger from './logger'
@@ -65,6 +65,7 @@ function seriesTimes () {
 
 describe('SensorData', () => {
   let container
+  let root
 
   beforeEach(() => {
     // jsdom has no ResizeObserver; useCheckedWidth only needs a no-op one
@@ -83,21 +84,21 @@ describe('SensorData', () => {
     shared.plot = null
     shared.frames.clear()
     container = document.createElement('div')
+    root = createRoot(container)
     // StrictMode makes React call render-phase code (including setState
     // updater functions) more than once under test, flushing out any
     // side effects in render/updaters
     act(() => {
-      ReactDOM.render(
+      root.render(
         <React.StrictMode>
           <SensorData name='s1' address='ws://test' />
-        </React.StrictMode>,
-        container
+        </React.StrictMode>
       )
     })
   })
 
   afterEach(() => {
-    act(() => { ReactDOM.unmountComponentAtNode(container) })
+    act(() => { root.unmount() })
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
@@ -172,7 +173,7 @@ describe('SensorData', () => {
 
   it('stops drawing and tears down the chart on unmount', () => {
     const plot = shared.plot
-    act(() => { ReactDOM.unmountComponentAtNode(container) })
+    act(() => { root.unmount() })
 
     expect(plot.destroyed).toBe(true)
     expect(shared.frames.size).toBe(0)

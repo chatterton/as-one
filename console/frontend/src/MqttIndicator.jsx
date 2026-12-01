@@ -1,7 +1,6 @@
-import React, { useState, useEffect } from 'react'
+import { useState, useEffect } from 'react'
 import './MqttIndicator.scss'
 import logger from './logger'
-import PropTypes from 'prop-types'
 import { useInterval } from './hooks'
 import MQTT from 'mqtt'
 
@@ -45,12 +44,6 @@ function MqttIndicator (props) {
       <span role='img' aria-label='MQTT'>{emoji}</span>
     </div>
   )
-}
-
-MqttIndicator.propTypes = {
-  address: PropTypes.string,
-  topic: PropTypes.string,
-  emoji: PropTypes.string
 }
 
 export { MqttIndicator }

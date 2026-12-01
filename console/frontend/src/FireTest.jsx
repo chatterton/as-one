@@ -1,5 +1,4 @@
-import React, { useState, useEffect } from 'react'
-import PropTypes from 'prop-types'
+import { useState, useEffect } from 'react'
 import Button from 'react-bootstrap/Button'
 import MQTT from 'mqtt'
 import Row from 'react-bootstrap/Row'
@@ -94,10 +93,6 @@ function FireTest (props) {
       <Col />
     </Row>
   )
-}
-
-FireTest.propTypes = {
-  address: PropTypes.string
 }
 
 export { FireTest }
