@@ -1,5 +1,4 @@
 import React, { useState } from 'react'
-import 'pepjs'
 
 import { SensorMonitor } from './SensorMonitor'
 import { MqttIndicator } from './MqttIndicator'

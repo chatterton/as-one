@@ -75,4 +75,17 @@ function useCheckedWidth () {
   return [ref, checkedWidth, setCheckedWidth]
 }
 
-export { useFetch, useClientRect, useCheckedWidth }
+// callers pass a callback every render. keep the latest one in a
+// ref so the interval is only restarted if the timing changes, which
+// it never should
+function useInterval (fn, ms) {
+  const saved = useRef(fn)
+  useEffect(() => { saved.current = fn }, [fn])
+
+  useEffect(() => {
+    const id = setInterval(() => saved.current(), ms)
+    return () => clearInterval(id)
+  }, [ms])
+}
+
+export { useFetch, useClientRect, useCheckedWidth, useInterval }
