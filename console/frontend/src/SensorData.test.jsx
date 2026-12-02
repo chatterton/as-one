@@ -66,6 +66,7 @@ function seriesTimes () {
 describe('SensorData', () => {
   let container
   let root
+  let log
 
   beforeEach(() => {
     // jsdom has no ResizeObserver; useCheckedWidth only needs a no-op one
@@ -83,6 +84,9 @@ describe('SensorData', () => {
     shared.messageHandler = null
     shared.plot = null
     shared.frames.clear()
+
+    log = vi.spyOn(logger, 'log').mockImplementation(() => {})
+
     container = document.createElement('div')
     root = createRoot(container)
     // StrictMode makes React call render-phase code (including setState
@@ -122,8 +126,6 @@ describe('SensorData', () => {
   })
 
   it('drops a reading whose timestamp goes backwards instead of crashing', () => {
-    const log = vi.spyOn(logger, 'log').mockImplementation(() => {})
-
     send(reading('s1', 1000))
     send(reading('s1', 2000))
     tick()
